@@ -1,0 +1,429 @@
+extends Node2D
+## 병사 한 명. 역할은 탱커 / 공격수 / 힐러 세 가지.
+##   탱커   : 네모(방패) — 체력이 높고 앞에서 근접전
+##   공격수 : 세모(화살촉) — 원거리에서 점사
+##   힐러   : 동그라미 + 흰 십자 — 공격하지 않고 다친 아군 회복
+
+const MAP_SIZE := Vector2(1280, 720)
+
+# 밸런스 수치 (스프레드시트 "16v16 역할 구성표"와 같은 값)
+# range = 몸 가장자리 사이 거리 기준 사거리
+const KINDS := {
+	"tank":     {"hp": 320.0, "speed": 65.0, "range": 4.0,   "aggro": 150.0, "damage": 18.0, "cooldown": 1.0, "radius": 13.0},
+	"attacker": {"hp": 120.0, "speed": 75.0, "range": 170.0, "aggro": 230.0, "damage": 16.0, "cooldown": 0.8, "radius": 9.0},
+	"healer":   {"hp": 100.0, "speed": 72.0, "range": 150.0, "aggro": 260.0, "damage": 24.0, "cooldown": 1.0, "radius": 9.0},
+}
+# 힐러는 damage 값을 '1회 회복량'으로 사용
+
+const COVER_DAMAGE_MULT := 0.6   # 엄폐물 안: 원거리 피해 40% 감소
+const COVER_SPEED_MULT := 0.7    # 엄폐물 안: 이동속도 30% 감소
+const HILL_RANGE_MULT := 1.4     # 언덕 위 공격수: 사거리 +40%
+const REVEAL_TIME := 1.2         # 수풀 안에서 공격/힐하면 이 시간 동안 들킴
+const BUSH_REVEAL_DIST := 70.0   # 적이 이 거리 안에 오면 수풀 안이라도 들킴
+
+var terrain = null               # main.gd가 넣어줌
+var team := 0
+var kind := "attacker"
+var party := 0                   # 0이면 파티 없음
+var max_hp := 100.0
+var hp := 100.0
+var speed := 80.0
+var attack_range := 4.0
+var aggro_range := 160.0
+var damage := 10.0
+var cooldown := 1.0
+var radius := 10.0
+
+var selected := false
+var dead := false
+var move_target := Vector2.ZERO
+var has_move_target := false
+var forced_move := false      # true면 적을 무시하고 이동만 (일반 이동)
+var attack_target = null      # 힐러에게는 '회복 대상'
+var facing := Vector2.RIGHT
+
+var _cd := 0.0
+var _flash := 0.0
+var _shot_to := Vector2.ZERO
+var _hurt := 0.0
+var _healed := 0.0
+var _reveal := 0.0
+
+var _path := PackedVector2Array()
+var _path_i := 0
+var _path_goal := Vector2(-9999, -9999)
+var _repath_t := 0.0
+
+
+func setup(p_team: int, p_kind: String) -> void:
+	team = p_team
+	kind = p_kind
+	var k: Dictionary = KINDS[kind]
+	max_hp = k["hp"]
+	hp = max_hp
+	speed = k["speed"]
+	attack_range = k["range"]
+	aggro_range = k["aggro"]
+	damage = k["damage"]
+	cooldown = k["cooldown"]
+	radius = k["radius"]
+	facing = Vector2.RIGHT if team == 0 else Vector2.LEFT
+
+
+func _ready() -> void:
+	add_to_group("units")
+	add_to_group("team%d" % team)
+	_cd = randf() * cooldown
+
+
+func is_healer() -> bool:
+	return kind == "healer"
+
+
+func is_ranged() -> bool:
+	return kind == "attacker"
+
+
+## 상대 팀(viewer_team)에게 안 보이는 상태인지: 수풀 안 + 최근에 공격 안 함 + 가까이 적 없음
+func is_hidden_from_team(viewer_team: int) -> bool:
+	if viewer_team == team or terrain == null or _reveal > 0.0:
+		return false
+	if not terrain.in_bush(global_position):
+		return false
+	for e in get_tree().get_nodes_in_group("team%d" % viewer_team):
+		if not e.dead and e.global_position.distance_to(global_position) < BUSH_REVEAL_DIST:
+			return false
+	return true
+
+
+func effective_range() -> float:
+	if is_ranged() and terrain != null and terrain.on_hill(global_position):
+		return attack_range * HILL_RANGE_MULT
+	return attack_range
+
+
+# ---------- 명령 ----------
+
+func order_move(p: Vector2, attack_move: bool) -> void:
+	move_target = p
+	has_move_target = true
+	forced_move = not attack_move
+	attack_target = null
+
+
+func order_attack(t) -> void:
+	if is_healer():
+		order_move(t.global_position, false)   # 힐러는 공격 대신 그쪽으로 이동
+		return
+	attack_target = t
+	has_move_target = false
+	forced_move = false
+
+
+func order_stop() -> void:
+	attack_target = null
+	has_move_target = false
+	forced_move = false
+
+
+func has_target() -> bool:
+	return _valid(attack_target)
+
+
+# ---------- 로직 ----------
+
+func _physics_process(delta: float) -> void:
+	if dead:
+		return
+	_cd = max(_cd - delta, 0.0)
+	_flash = max(_flash - delta, 0.0)
+	_hurt = max(_hurt - delta, 0.0)
+	_healed = max(_healed - delta, 0.0)
+	_reveal = max(_reveal - delta, 0.0)
+	_repath_t -= delta
+
+	var vel := _healer_step(delta) if is_healer() else _fighter_step(delta)
+
+	global_position += vel * delta
+	global_position += _separation() * 0.5
+	if terrain != null:
+		global_position = terrain.push_out(global_position, radius)
+	global_position = global_position.clamp(Vector2(radius, radius), MAP_SIZE - Vector2(radius, radius))
+
+	# 수풀: 아군은 반투명으로, 적은 아예 안 보이게
+	if team == 1:
+		visible = not is_hidden_from_team(0)
+	else:
+		modulate.a = 0.5 if (terrain != null and terrain.in_bush(global_position)) else 1.0
+	queue_redraw()
+
+
+func _can_hit(t) -> bool:
+	var to_t: Vector2 = t.global_position - global_position
+	var gap: float = to_t.length() - radius - t.radius
+	if gap > effective_range():
+		return false
+	if terrain == null or kind == "tank":
+		return true
+	return terrain.fire_clear(global_position, t.global_position)
+
+
+func _fighter_step(delta: float) -> Vector2:
+	if not _valid(attack_target) or attack_target.is_hidden_from_team(team):
+		attack_target = null
+	if attack_target == null and not forced_move:
+		attack_target = find_enemy(aggro_range)
+
+	if attack_target != null:
+		var to_t: Vector2 = attack_target.global_position - global_position
+		if to_t.length() > 0.01:
+			facing = to_t.normalized()
+		if not _can_hit(attack_target):
+			return _go_toward(attack_target.global_position, delta)
+		if _cd <= 0.0:
+			_attack(attack_target)
+		return Vector2.ZERO
+	return _move_step(delta)
+
+
+func _healer_step(delta: float) -> Vector2:
+	# 직접 이동 명령이 있으면 그걸 우선
+	if forced_move and has_move_target:
+		return _move_step(delta)
+
+	# 회복 대상: 주변에서 체력 비율이 가장 낮은 아군
+	if not _valid(attack_target) or attack_target.hp >= attack_target.max_hp:
+		attack_target = _find_injured_ally(aggro_range)
+
+	if attack_target != null:
+		var to_t: Vector2 = attack_target.global_position - global_position
+		if to_t.length() > 0.01:
+			facing = to_t.normalized()
+		if not _can_hit(attack_target):
+			return _go_toward(attack_target.global_position, delta)
+		if _cd <= 0.0:
+			_heal(attack_target)
+		return Vector2.ZERO
+
+	if has_move_target:
+		return _move_step(delta)
+
+	# 할 일이 없으면 같은 파티(없으면 가장 가까운) 아군 전투원 뒤를 따라감
+	var buddy = _nearest_ally_fighter()
+	if buddy != null:
+		var back: Vector2 = buddy.global_position - buddy.facing * 60.0
+		if global_position.distance_to(back) > 20.0:
+			return _go_toward(back, delta)
+	return Vector2.ZERO
+
+
+func _move_step(delta: float) -> Vector2:
+	if not has_move_target:
+		return Vector2.ZERO
+	if global_position.distance_to(move_target) < 6.0:
+		has_move_target = false
+		forced_move = false
+		return Vector2.ZERO
+	return _go_toward(move_target, delta)
+
+
+## 벽을 돌아서 goal로 가는 속도. 곧장 갈 수 있으면 직선, 아니면 길찾기.
+func _go_toward(goal: Vector2, delta: float) -> Vector2:
+	var spd := speed
+	if terrain != null and terrain.in_cover(global_position):
+		spd *= COVER_SPEED_MULT
+
+	var next := goal
+	if terrain != null and not terrain.move_clear(global_position, goal, radius):
+		if _path.is_empty() or _repath_t <= 0.0 or _path_goal.distance_to(goal) > 24.0:
+			_path = terrain.find_path(global_position, goal)
+			_path_goal = goal
+			_path_i = 0
+			_repath_t = 0.6
+		# 이미 지난 지점이나, 다음 지점이 바로 보이면 건너뜀
+		while _path_i < _path.size() - 1 and (
+				global_position.distance_to(_path[_path_i]) < 10.0
+				or terrain.move_clear(global_position, _path[_path_i + 1], radius)):
+			_path_i += 1
+		if _path_i < _path.size():
+			next = _path[_path_i]
+	else:
+		_path = PackedVector2Array()
+
+	var d := next - global_position
+	if d.length() < 0.01:
+		return Vector2.ZERO
+	facing = d.normalized()
+	return facing * min(spd, d.length() / delta)
+
+
+func find_enemy(max_dist: float):
+	var best = null
+	var best_d := max_dist
+	for e in get_tree().get_nodes_in_group("team%d" % (1 - team)):
+		if e.dead or e.is_hidden_from_team(team):
+			continue
+		var d: float = global_position.distance_to(e.global_position)
+		if d < best_d:
+			best_d = d
+			best = e
+	return best
+
+
+func _find_injured_ally(max_dist: float):
+	var best = null
+	var best_ratio := 0.95
+	for a in get_tree().get_nodes_in_group("team%d" % team):
+		if a.dead:
+			continue
+		if global_position.distance_to(a.global_position) > max_dist:
+			continue
+		var r: float = a.hp / a.max_hp
+		if r < best_ratio:
+			best_ratio = r
+			best = a
+	return best
+
+
+func _nearest_ally_fighter():
+	var best = null
+	var best_d := INF
+	for a in get_tree().get_nodes_in_group("team%d" % team):
+		if a == self or a.dead or a.is_healer():
+			continue
+		var d: float = global_position.distance_to(a.global_position)
+		if party != 0 and a.party == party:
+			d -= 10000.0   # 같은 파티를 우선
+		if d < best_d:
+			best_d = d
+			best = a
+	return best
+
+
+func take_damage(amount: float, from) -> void:
+	if dead:
+		return
+	var ranged_hit: bool = is_instance_valid(from) and from.is_ranged()
+	if ranged_hit and terrain != null and terrain.in_cover(global_position):
+		amount *= COVER_DAMAGE_MULT
+	hp -= amount
+	_hurt = 0.15
+	if hp <= 0.0:
+		_die()
+		return
+	# 맞으면 반격 (힐러 제외, 일반 이동 중이 아니고 할 일이 없을 때)
+	if not is_healer() and attack_target == null and not forced_move and _valid(from):
+		attack_target = from
+
+
+func receive_heal(amount: float) -> void:
+	if dead:
+		return
+	hp = min(hp + amount, max_hp)
+	_healed = 0.3
+
+
+func _attack(t) -> void:
+	_cd = cooldown
+	_flash = 0.12
+	_reveal = REVEAL_TIME
+	_shot_to = t.global_position - global_position
+	t.take_damage(damage, self)
+
+
+func _heal(t) -> void:
+	_cd = cooldown
+	_flash = 0.25
+	_reveal = REVEAL_TIME
+	_shot_to = t.global_position - global_position
+	t.receive_heal(damage)
+
+
+func _die() -> void:
+	dead = true
+	selected = false
+	remove_from_group("units")
+	remove_from_group("team%d" % team)
+	queue_free()
+
+
+func _separation() -> Vector2:
+	var push := Vector2.ZERO
+	for o in get_tree().get_nodes_in_group("units"):
+		if o == self:
+			continue
+		var diff: Vector2 = global_position - o.global_position
+		var min_d: float = radius + o.radius + 2.0
+		var d := diff.length()
+		if d < 0.01:
+			push += Vector2(randf() - 0.5, randf() - 0.5)
+		elif d < min_d:
+			push += diff / d * (min_d - d)
+	return push
+
+
+func _valid(t) -> bool:
+	return is_instance_valid(t) and not t.dead
+
+
+# ---------- 그리기 ----------
+
+func _draw() -> void:
+	var base := Color(0.35, 0.6, 1.0) if team == 0 else Color(1.0, 0.4, 0.35)
+	if _hurt > 0.0:
+		base = base.lerp(Color.WHITE, 0.6)
+	elif _healed > 0.0:
+		base = base.lerp(Color(0.4, 1.0, 0.4), 0.5)
+	var outline := Color(0, 0, 0, 0.7)
+
+	if selected:
+		draw_arc(Vector2.ZERO, radius + 5.0, 0.0, TAU, 28, Color(0.5, 1.0, 0.5), 2.0)
+
+	match kind:
+		"tank":
+			# 두꺼운 테두리의 네모 = 방패
+			var r := Rect2(-radius, -radius, radius * 2.0, radius * 2.0)
+			draw_rect(r, base)
+			draw_rect(r, Color(0.95, 0.95, 0.95), false, 3.0)
+		"attacker":
+			# 바라보는 방향을 가리키는 세모 = 화살촉
+			var f := facing
+			var side := Vector2(-f.y, f.x)
+			var pts := PackedVector2Array([
+				f * (radius + 4.0),
+				-f * radius + side * radius,
+				-f * radius - side * radius])
+			draw_colored_polygon(pts, base)
+			pts.append(pts[0])
+			draw_polyline(pts, outline, 1.5)
+		"healer":
+			# 동그라미 + 흰 십자
+			draw_circle(Vector2.ZERO, radius, base)
+			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 24, outline, 1.5)
+			var s := radius * 0.65
+			draw_line(Vector2(-s, 0), Vector2(s, 0), Color.WHITE, 3.0)
+			draw_line(Vector2(0, -s), Vector2(0, s), Color.WHITE, 3.0)
+
+	# 체력바
+	var w := 24.0
+	var top := -radius - 9.0
+	var ratio := hp / max_hp
+	draw_rect(Rect2(-w / 2.0, top, w, 3.0), Color(0, 0, 0, 0.6))
+	draw_rect(Rect2(-w / 2.0, top, w * ratio, 3.0), Color(0.3, 1, 0.3) if ratio > 0.4 else Color(1, 0.8, 0.2))
+
+	# 파티 번호
+	if party != 0:
+		draw_string(ThemeDB.fallback_font, Vector2(w / 2.0 + 2.0, top + 4.0), str(party),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.85))
+
+	# 언덕 위 공격수 표시 (사거리 증가 중)
+	if is_ranged() and terrain != null and terrain.on_hill(global_position):
+		draw_arc(Vector2.ZERO, radius + 2.0, 0.0, TAU, 20, Color(1.0, 0.85, 0.3, 0.8), 1.5)
+
+	# 공격 / 회복 이펙트
+	if _flash > 0.0:
+		if is_healer():
+			draw_line(Vector2.ZERO, _shot_to, Color(0.4, 1.0, 0.5, _flash / 0.25), 3.0)
+		else:
+			var c := Color(1, 1, 0.6, _flash / 0.12)
+			draw_line(Vector2.ZERO, _shot_to, c, 1.5 if kind == "attacker" else 3.0)

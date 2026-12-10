@@ -1,0 +1,24 @@
+# Godot 4 캐시와 임포트 파일
+.godot/
+/android/
+
+# 빌드 산출물
+/build/
+/export/
+*.exe
+*.pck
+*.zip
+*.dmg
+*.x86_64
+*.apk
+*.aab
+
+# 내보내기 설정 (서명 정보 등이 들어갈 수 있음)
+export_presets.cfg
+export_credentials.cfg
+
+# OS / 편집기
+.DS_Store
+Thumbs.db
+*.tmp
+.vscode/
