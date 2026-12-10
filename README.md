@@ -4,6 +4,14 @@
 1. Godot 4.3 이상 실행 → **Import** → 이 폴더의 `project.godot` 선택
 2. **F5**로 실행
 
+## 브라우저에서 플레이
+- 최신 main: https://margaretjin.github.io/command16/
+- PR 미리보기: `https://margaretjin.github.io/command16/pr-preview/pr-번호/` (PR에 링크 댓글이 자동으로 달림, PR을 닫으면 삭제)
+- `.github/workflows/web.yml`이 Godot 4.7.2로 웹 빌드를 만들어 `gh-pages` 브랜치에 올립니다.
+- 웹 내보내기 설정은 `ci/export_presets.web.cfg`(서명 정보 없음)에 있고, CI가 빌드할 때만 `export_presets.cfg`로 복사합니다. 로컬 `export_presets.cfg`는 계속 커밋하지 않습니다.
+- 스레드를 끈 빌드라 COOP/COEP 헤더 없이 GitHub Pages에서 바로 돌아갑니다.
+- 웹에는 시스템 글꼴이 없어서 한글 표시용으로 나눔고딕(`fonts/`, SIL OFL 1.1, 상업적 사용 가능)을 프로젝트 기본 글꼴로 넣었습니다.
+
 ## 조작
 | 입력 | 동작 |
 |---|---|

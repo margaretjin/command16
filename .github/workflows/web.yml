@@ -1,0 +1,87 @@
+# Godot 프로젝트를 웹(브라우저)용으로 내보내서 GitHub Pages에 올린다.
+# - main에 올라가면: https://margaretjin.github.io/command16/ (고정 링크)
+# - PR을 열거나 고치면: https://margaretjin.github.io/command16/pr-preview/pr-번호/ (PR에 링크 댓글이 달림)
+# - PR을 닫으면 미리보기는 지워진다.
+name: 웹 빌드와 배포
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: write        # gh-pages 브랜치에 올리기
+  pull-requests: write   # PR에 미리보기 링크 댓글 달기
+
+concurrency:
+  group: web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    # 포크에서 온 PR은 gh-pages에 쓸 권한이 없어서 건너뛴다.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event.action != 'closed'
+
+      - name: Godot 캐시
+        if: github.event.action != 'closed'
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-web-nothreads
+
+      - name: Godot 받기 (캐시가 없을 때만)
+        if: github.event.action != 'closed' && steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          V="$GODOT_VERSION"
+          BASE="https://github.com/godotengine/godot-builds/releases/download/${V}-stable"
+          mkdir -p ~/godot/templates
+          cd ~/godot
+          curl -fsSL -o editor.zip "$BASE/Godot_v${V}-stable_linux.x86_64.zip"
+          unzip -q editor.zip && rm editor.zip
+          mv "Godot_v${V}-stable_linux.x86_64" godot
+          # 내보내기 템플릿 묶음(약 1.3GB)에서 웹용(스레드 없음)만 꺼낸다
+          curl -fsSL -o templates.tpz "$BASE/Godot_v${V}-stable_export_templates.tpz"
+          unzip -q -j templates.tpz templates/web_nothreads_release.zip templates/web_nothreads_debug.zip templates/version.txt -d templates
+          rm templates.tpz
+
+      - name: 웹으로 내보내기
+        if: github.event.action != 'closed'
+        run: |
+          set -euo pipefail
+          T=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$T" && cp ~/godot/templates/* "$T"/
+          cp ci/export_presets.web.cfg export_presets.cfg
+          mkdir -p build/web
+          ~/godot/godot --headless --import --path .
+          ~/godot/godot --headless --path . --export-release Web build/web/index.html
+          test -s build/web/index.wasm && test -s build/web/index.pck
+          touch build/web/.nojekyll
+          ls -la build/web
+
+      - name: main → 고정 링크에 배포
+        if: github.event_name != 'pull_request'
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: build/web
+          branch: gh-pages
+          clean-exclude: pr-preview/
+          force: false
+
+      - name: PR → 미리보기 링크에 배포 (닫으면 삭제)
+        if: github.event_name == 'pull_request'
+        uses: rossjrw/pr-preview-action@v1
+        with:
+          source-dir: build/web
+          preview-branch: gh-pages
+          umbrella-dir: pr-preview
