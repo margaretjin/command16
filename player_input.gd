@@ -127,7 +127,17 @@ func _send(cmd: Dictionary) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if game.game_over and not (event is InputEventKey and event.keycode == KEY_R):
+	# Esc: 공격이동·지정 중이면 취소, 아니면 일시정지 메뉴 (판이 끝난 뒤에도 열 수 있음)
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if attack_move_mode or assign_mode:
+			attack_move_mode = false
+			assign_mode = false
+		else:
+			dragging = false
+			game.pause_menu.open()
+		get_viewport().set_input_as_handled()
+		return
+	if game.game_over:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -160,13 +170,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				assign_mode = false
 		elif k.keycode == KEY_S:
 			_send({"type": "stop", "units": _uids(selected())})
-		elif k.keycode == KEY_R:
-			game.restart()
 		elif k.keycode == KEY_G:
 			toggle_assign_mode()
-		elif k.keycode == KEY_ESCAPE:
-			attack_move_mode = false
-			assign_mode = false
 		elif k.keycode >= KEY_1 and k.keycode < KEY_1 + group_slots:
 			var n: int = k.keycode - KEY_0
 			if assign_mode:

@@ -7,6 +7,7 @@ const UnitScript := preload("res://unit.gd")
 const TerrainScript := preload("res://terrain.gd")
 const PlayerInputScript := preload("res://player_input.gd")
 const GameData := preload("res://game_data.gd")
+const PauseMenuScript := preload("res://pause_menu.gd")
 const MAP_SIZE := Vector2(1280, 720)
 const LOCAL_PLAYER := 0       # 이 컴퓨터의 플레이어 번호 (지금은 혼자 + AI)
 
@@ -17,6 +18,7 @@ var hud: Label
 var result_label: Label
 var terrain
 var player_input
+var pause_menu
 var _units_by_uid := {}
 var _next_uid := 1
 
@@ -48,6 +50,10 @@ func _ready() -> void:
 	player_input.player_id = LOCAL_PLAYER
 	add_child(player_input)
 	player_input.select_all_mine()
+
+	pause_menu = PauseMenuScript.new()
+	pause_menu.game = self
+	add_child(pause_menu)
 
 
 func _spawn_team(team: int, center: Vector2) -> void:
@@ -186,7 +192,7 @@ func _update_hud() -> void:
 	var mine := units_of_player(LOCAL_PLAYER).size()
 	hud.text = "아군 %d (내 부대 %d)  vs  적군 %d        ■ 탱커   ▲ 공격수   ✚ 힐러   발밑 금색 점 = 내 부대\n" % [a, mine, b] \
 		+ "[좌클릭 드래그] 내 유닛 선택  [Shift] 추가선택  [우클릭] 이동 / 적 클릭 시 점사  [A + 좌클릭] 공격이동\n" \
-		+ "[G 또는 지정 버튼 → 1~5] 선택한 유닛을 그 번호 무리로 지정  [1~5] 무리 선택  [S] 정지  [R] 재시작   (다른 아군 부대는 AI가 움직입니다)\n" \
+		+ "[G 또는 지정 버튼 → 1~5] 선택한 유닛을 그 번호 무리로 지정  [1~5] 무리 선택  [S] 정지  [Esc] 일시정지·재시작   (다른 아군 부대는 AI가 움직입니다)\n" \
 		+ "지형: 회색 벽=통과·사격 불가 | 모래색 엄폐물=원거리 피해 -40%, 느려짐 | 초록 수풀=적에게 안 보임 | 갈색 언덕=공격수 사거리 +40%"
 	var sel: Array = player_input.selected()
 	if not sel.is_empty():
@@ -203,9 +209,9 @@ func _update_hud() -> void:
 		hud.text += "\n▶ 공격이동 지점을 클릭하세요 (Esc 취소)"
 	if not game_over and (a == 0 or b == 0):
 		game_over = true
-		result_label.text = "승리!" if b == 0 else "패배..."
+		result_label.text = ("승리!" if b == 0 else "패배...") + "\n[Esc] 재시작"
 	elif not game_over and mine == 0:
-		hud.text += "\n내 부대가 전멸했습니다. 아군 AI가 계속 싸웁니다. [R] 재시작"
+		hud.text += "\n내 부대가 전멸했습니다. 아군 AI가 계속 싸웁니다. [Esc] 일시정지·재시작"
 
 
 func _draw() -> void:
