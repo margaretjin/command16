@@ -52,7 +52,10 @@ func _ready() -> void:
 	_name_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	_name_label.add_theme_constant_override("outline_size", 5)
 	_name_label.add_theme_font_size_override("font_size", 13)
-	_name_label.position = Vector2(10, 696)
+	# 오른쪽 아래 (왼쪽 아래는 지정 버튼 자리)
+	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_name_label.position = Vector2(870, 694)
+	_name_label.size = Vector2(400, 20)
 	add_child(_name_label)
 
 	_panel = _build_panel()
