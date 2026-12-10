@@ -10,6 +10,7 @@ extends Node2D
 const MAP_SIZE := Vector2(1280, 720)
 const CELL := 16
 const BUSH_REVEAL_DIST := 70.0
+const MapSelect := preload("res://map_select.gd")
 
 var walls := []
 var covers := []
@@ -20,27 +21,19 @@ var astar := AStarGrid2D.new()
 
 func _ready() -> void:
 	z_index = -1
+	add_child(MapSelect.new())   # 화면 아래 맵 이름 + M 키 맵 고르기
 	_build_layout()
 	_build_grid()
 
 
-# ---------- 맵 배치 (왼쪽 절반을 적으면 오른쪽은 자동 대칭) ----------
+# ---------- 맵 배치 (data/maps/*.json에서 읽음. 왼쪽 절반만 적으면 오른쪽은 자동 대칭) ----------
 
 func _build_layout() -> void:
-	# 벽
-	_add_mirrored(walls, Rect2(360, 150, 30, 140))
-	_add_mirrored(walls, Rect2(360, 430, 30, 140))
-	_add_mirrored(walls, Rect2(610, 90, 60, 150))    # 가운데 위 (자체 대칭)
-	_add_mirrored(walls, Rect2(610, 480, 60, 150))   # 가운데 아래
-	# 언덕: 정중앙, 서로 차지하려고 싸우는 곳
-	_add_mirrored(hills, Rect2(580, 300, 120, 120))
-	# 엄폐물
-	_add_mirrored(covers, Rect2(300, 330, 24, 60))   # 출발 지점 앞
-	_add_mirrored(covers, Rect2(500, 250, 26, 50))   # 언덕 앞 위
-	_add_mirrored(covers, Rect2(500, 420, 26, 50))   # 언덕 앞 아래
-	# 수풀: 위·아래 우회로
-	_add_mirrored(bushes, Rect2(440, 20, 140, 100))
-	_add_mirrored(bushes, Rect2(440, 600, 140, 100))
+	var m: Dictionary = MapSelect.current_map()
+	for key in ["walls", "covers", "bushes", "hills"]:
+		var arr: Array = get(key)
+		for r in m.get(key, []):
+			_add_mirrored(arr, Rect2(r[0], r[1], r[2], r[3]))
 
 
 func _add_mirrored(arr: Array, r: Rect2) -> void:
