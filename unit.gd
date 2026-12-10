@@ -6,25 +6,18 @@ extends Node2D
 
 const MAP_SIZE := Vector2(1280, 720)
 
-# 밸런스 수치 (스프레드시트 "16v16 역할 구성표"와 같은 값)
-# range = 몸 가장자리 사이 거리 기준 사거리
-const KINDS := {
-	"tank":     {"hp": 320.0, "speed": 65.0, "range": 4.0,   "aggro": 150.0, "damage": 18.0, "cooldown": 1.0, "radius": 13.0},
-	"attacker": {"hp": 120.0, "speed": 75.0, "range": 170.0, "aggro": 230.0, "damage": 16.0, "cooldown": 0.8, "radius": 9.0},
-	"healer":   {"hp": 100.0, "speed": 72.0, "range": 150.0, "aggro": 260.0, "damage": 24.0, "cooldown": 1.0, "radius": 9.0},
-}
-# 힐러는 damage 값을 '1회 회복량'으로 사용
+const GameData := preload("res://game_data.gd")
+const AI_OWNER := -1             # owner_id가 이 값이면 AI가 조작하는 유닛
 
-const COVER_DAMAGE_MULT := 0.6   # 엄폐물 안: 원거리 피해 40% 감소
-const COVER_SPEED_MULT := 0.7    # 엄폐물 안: 이동속도 30% 감소
-const HILL_RANGE_MULT := 1.4     # 언덕 위 공격수: 사거리 +40%
-const REVEAL_TIME := 1.2         # 수풀 안에서 공격/힐하면 이 시간 동안 들킴
-const BUSH_REVEAL_DIST := 70.0   # 적이 이 거리 안에 오면 수풀 안이라도 들킴
+# 밸런스 수치는 data/units.json 에서 읽는다 (밸런스 시트와 같은 값)
+var _terrain_rules: Dictionary = GameData.units()["terrain"]
 
 var terrain = null               # main.gd가 넣어줌
 var team := 0
 var kind := "attacker"
-var party := 0                   # 0이면 파티 없음
+var party := 0                   # 0이면 파티 없음 (부대 번호)
+var uid := 0                     # 명령에서 유닛을 가리키는 번호 (main.gd가 붙임)
+var owner_id := AI_OWNER         # 이 유닛을 조작하는 플레이어 번호, AI_OWNER면 AI
 var max_hp := 100.0
 var hp := 100.0
 var speed := 80.0
@@ -58,15 +51,15 @@ var _repath_t := 0.0
 func setup(p_team: int, p_kind: String) -> void:
 	team = p_team
 	kind = p_kind
-	var k: Dictionary = KINDS[kind]
-	max_hp = k["hp"]
+	var k: Dictionary = GameData.units()["kinds"][kind]
+	max_hp = float(k["hp"])
 	hp = max_hp
-	speed = k["speed"]
-	attack_range = k["range"]
-	aggro_range = k["aggro"]
-	damage = k["damage"]
-	cooldown = k["cooldown"]
-	radius = k["radius"]
+	speed = float(k["speed"])
+	attack_range = float(k["range"])
+	aggro_range = float(k["aggro"])
+	damage = float(k["damage"])
+	cooldown = float(k["cooldown"])
+	radius = float(k["radius"])
 	facing = Vector2.RIGHT if team == 0 else Vector2.LEFT
 
 
@@ -84,6 +77,10 @@ func is_ranged() -> bool:
 	return kind == "attacker"
 
 
+func is_ai() -> bool:
+	return owner_id == AI_OWNER
+
+
 ## 상대 팀(viewer_team)에게 안 보이는 상태인지: 수풀 안 + 최근에 공격 안 함 + 가까이 적 없음
 func is_hidden_from_team(viewer_team: int) -> bool:
 	if viewer_team == team or terrain == null or _reveal > 0.0:
@@ -91,14 +88,14 @@ func is_hidden_from_team(viewer_team: int) -> bool:
 	if not terrain.in_bush(global_position):
 		return false
 	for e in get_tree().get_nodes_in_group("team%d" % viewer_team):
-		if not e.dead and e.global_position.distance_to(global_position) < BUSH_REVEAL_DIST:
+		if not e.dead and e.global_position.distance_to(global_position) < float(_terrain_rules["bush_reveal_dist"]):
 			return false
 	return true
 
 
 func effective_range() -> float:
 	if is_ranged() and terrain != null and terrain.on_hill(global_position):
-		return attack_range * HILL_RANGE_MULT
+		return attack_range * float(_terrain_rules["hill_range_mult"])
 	return attack_range
 
 
@@ -231,7 +228,7 @@ func _move_step(delta: float) -> Vector2:
 func _go_toward(goal: Vector2, delta: float) -> Vector2:
 	var spd := speed
 	if terrain != null and terrain.in_cover(global_position):
-		spd *= COVER_SPEED_MULT
+		spd *= float(_terrain_rules["cover_speed_mult"])
 
 	var next := goal
 	if terrain != null and not terrain.move_clear(global_position, goal, radius):
@@ -305,7 +302,7 @@ func take_damage(amount: float, from) -> void:
 		return
 	var ranged_hit: bool = is_instance_valid(from) and from.is_ranged()
 	if ranged_hit and terrain != null and terrain.in_cover(global_position):
-		amount *= COVER_DAMAGE_MULT
+		amount *= float(_terrain_rules["cover_damage_mult"])
 	hp -= amount
 	_hurt = 0.15
 	if hp <= 0.0:
@@ -326,7 +323,7 @@ func receive_heal(amount: float) -> void:
 func _attack(t) -> void:
 	_cd = cooldown
 	_flash = 0.12
-	_reveal = REVEAL_TIME
+	_reveal = float(_terrain_rules["reveal_time"])
 	_shot_to = t.global_position - global_position
 	t.take_damage(damage, self)
 
@@ -334,7 +331,7 @@ func _attack(t) -> void:
 func _heal(t) -> void:
 	_cd = cooldown
 	_flash = 0.25
-	_reveal = REVEAL_TIME
+	_reveal = float(_terrain_rules["reveal_time"])
 	_shot_to = t.global_position - global_position
 	t.receive_heal(damage)
 
@@ -411,10 +408,14 @@ func _draw() -> void:
 	draw_rect(Rect2(-w / 2.0, top, w, 3.0), Color(0, 0, 0, 0.6))
 	draw_rect(Rect2(-w / 2.0, top, w * ratio, 3.0), Color(0.3, 1, 0.3) if ratio > 0.4 else Color(1, 0.8, 0.2))
 
-	# 파티 번호
+	# 부대 번호 (플레이어가 조작하는 부대는 금색으로 표시)
 	if party != 0:
+		var label_color := Color(1, 1, 1, 0.85) if is_ai() else Color(1.0, 0.85, 0.3)
 		draw_string(ThemeDB.fallback_font, Vector2(w / 2.0 + 2.0, top + 4.0), str(party),
-				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.85))
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, label_color)
+	if not is_ai():
+		# 내 부대 표시: 발밑의 금색 점 (언덕 표시·선택 표시와 겹치지 않게)
+		draw_circle(Vector2(0, radius + 8.0), 2.5, Color(1.0, 0.85, 0.3))
 
 	# 언덕 위 공격수 표시 (사거리 증가 중)
 	if is_ranged() and terrain != null and terrain.on_hill(global_position):
