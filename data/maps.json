@@ -1,0 +1,4 @@
+{
+	"_설명": "맵 목록과 순서. 각 맵은 data/maps/<id>.json. 처음 켜면 첫 번째 맵, 게임 중 M 키로 바꾼다.",
+	"maps": ["basic", "hill_king", "bush_flank", "chokepoint", "trench", "open_field"]
+}
