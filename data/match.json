@@ -1,0 +1,10 @@
+{
+	"_설명": "한 판 설정. squad_layout = 앞줄부터 부대 하나의 역할 순서, 팀 하나 = 부대 squads_per_team개",
+	"squads_per_team": 4,
+	"squad_layout": ["tank", "attacker", "attacker", "healer"],
+	"player_squad": 1,
+	"formation_spacing": 28,
+	"ai_start_delay": 4.0,
+	"ai_think_interval": 1.0,
+	"group_slots": 5
+}
