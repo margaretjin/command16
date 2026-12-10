@@ -7,6 +7,8 @@ extends Node2D
 const MAP_SIZE := Vector2(1280, 720)
 
 const GameData := preload("res://game_data.gd")
+const ProjectileScript := preload("res://projectile.gd")
+const CombatStats := preload("res://combat_stats.gd")
 const AI_OWNER := -1             # owner_id가 이 값이면 AI가 조작하는 유닛
 
 # 밸런스 수치는 data/units.json 에서 읽는다 (밸런스 시트와 같은 값)
@@ -26,6 +28,10 @@ var aggro_range := 160.0
 var damage := 10.0
 var cooldown := 1.0
 var radius := 10.0
+var projectile_speed := 0.0     # 0이면 즉시 명중 (탱커·힐러)
+var projectile_radius := 3.0
+var projectile_range_mult := 1.2
+var velocity := Vector2.ZERO    # 지난 프레임에 실제로 움직인 속도 (적이 예측 조준에 씀)
 
 var selected := false
 var dead := false
@@ -41,6 +47,7 @@ var _shot_to := Vector2.ZERO
 var _hurt := 0.0
 var _healed := 0.0
 var _reveal := 0.0
+var _first_hit_t := -1.0       # 이번에 다치기 시작한 시각 (처치 시간 기록용)
 
 var _path := PackedVector2Array()
 var _path_i := 0
@@ -60,6 +67,9 @@ func setup(p_team: int, p_kind: String) -> void:
 	damage = float(k["damage"])
 	cooldown = float(k["cooldown"])
 	radius = float(k["radius"])
+	projectile_speed = float(k.get("projectile_speed", 0.0))
+	projectile_radius = float(k.get("projectile_radius", 3.0))
+	projectile_range_mult = float(k.get("projectile_range_mult", 1.2))
 	facing = Vector2.RIGHT if team == 0 else Vector2.LEFT
 
 
@@ -141,11 +151,13 @@ func _physics_process(delta: float) -> void:
 
 	var vel := _healer_step(delta) if is_healer() else _fighter_step(delta)
 
+	var before := global_position
 	global_position += vel * delta
 	global_position += _separation() * 0.5
 	if terrain != null:
 		global_position = terrain.push_out(global_position, radius)
 	global_position = global_position.clamp(Vector2(radius, radius), MAP_SIZE - Vector2(radius, radius))
+	velocity = (global_position - before) / delta if delta > 0.0 else Vector2.ZERO
 
 	# 수풀: 아군은 반투명으로, 적은 아예 안 보이게
 	if team == 1:
@@ -297,15 +309,19 @@ func _nearest_ally_fighter():
 	return best
 
 
-func take_damage(amount: float, from) -> void:
+## ranged: 화살에 맞았는지. 쏜 유닛이 이미 쓰러졌어도 엄폐물 감소가 적용되도록 따로 받는다.
+func take_damage(amount: float, from, ranged := false) -> void:
 	if dead:
 		return
-	var ranged_hit: bool = is_instance_valid(from) and from.is_ranged()
+	var ranged_hit: bool = ranged or (is_instance_valid(from) and from.is_ranged())
 	if ranged_hit and terrain != null and terrain.in_cover(global_position):
 		amount *= float(_terrain_rules["cover_damage_mult"])
+	if _first_hit_t < 0.0:
+		_first_hit_t = CombatStats.clock
 	hp -= amount
 	_hurt = 0.15
 	if hp <= 0.0:
+		CombatStats.add_kill(kind, CombatStats.clock - _first_hit_t)
 		_die()
 		return
 	# 맞으면 반격 (힐러 제외, 일반 이동 중이 아니고 할 일이 없을 때)
@@ -317,6 +333,8 @@ func receive_heal(amount: float) -> void:
 	if dead:
 		return
 	hp = min(hp + amount, max_hp)
+	if hp >= max_hp:
+		_first_hit_t = -1.0
 	_healed = 0.3
 
 
@@ -325,7 +343,55 @@ func _attack(t) -> void:
 	_flash = 0.12
 	_reveal = float(_terrain_rules["reveal_time"])
 	_shot_to = t.global_position - global_position
-	t.take_damage(damage, self)
+	if projectile_speed > 0.0:
+		_fire_projectile(t)
+	else:
+		t.take_damage(damage, self)
+
+
+## 예측 조준: 대상이 지금 속도 그대로 움직인다고 보고, 화살이 닿는 시점의 위치로 쏜다.
+## 쏜 뒤 대상이 방향을 바꾸면 빗나간다.
+func _fire_projectile(t) -> void:
+	var muzzle := global_position + _shot_to.normalized() * (radius + 2.0)
+	var aim: Vector2 = t.global_position
+	var lead_t := _intercept_time(t.global_position - muzzle, t.velocity, projectile_speed)
+	if lead_t > 0.0:
+		aim = t.global_position + t.velocity * lead_t
+	var dir := (aim - muzzle).normalized()
+	if dir == Vector2.ZERO:
+		dir = facing
+	facing = dir
+	var p := ProjectileScript.new()
+	p.team = team
+	p.shooter = self
+	p.damage = damage
+	p.velocity = dir * projectile_speed
+	p.hit_radius = projectile_radius
+	p.max_dist = effective_range() * projectile_range_mult
+	p.terrain = terrain
+	p.position = muzzle
+	get_parent().add_child(p)
+	CombatStats.shots[team] += 1
+
+
+## |d + v·t| = s·t 를 만족하는 가장 이른 양수 t. 따라잡을 수 없으면 -1.
+static func _intercept_time(d: Vector2, v: Vector2, s: float) -> float:
+	var a := v.dot(v) - s * s
+	var b := 2.0 * d.dot(v)
+	var c := d.dot(d)
+	if absf(a) < 0.0001:
+		return -c / b if b < 0.0 else -1.0
+	var disc := b * b - 4.0 * a * c
+	if disc < 0.0:
+		return -1.0
+	var r := sqrt(disc)
+	var t1 := (-b - r) / (2.0 * a)
+	var t2 := (-b + r) / (2.0 * a)
+	var best := INF
+	for x in [t1, t2]:
+		if x > 0.0 and x < best:
+			best = x
+	return best if best < INF else -1.0
 
 
 func _heal(t) -> void:
@@ -425,6 +491,6 @@ func _draw() -> void:
 	if _flash > 0.0:
 		if is_healer():
 			draw_line(Vector2.ZERO, _shot_to, Color(0.4, 1.0, 0.5, _flash / 0.25), 3.0)
-		else:
+		elif projectile_speed <= 0.0:
 			var c := Color(1, 1, 0.6, _flash / 0.12)
 			draw_line(Vector2.ZERO, _shot_to, c, 1.5 if kind == "attacker" else 3.0)

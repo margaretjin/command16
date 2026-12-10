@@ -8,6 +8,7 @@ const TerrainScript := preload("res://terrain.gd")
 const PlayerInputScript := preload("res://player_input.gd")
 const GameData := preload("res://game_data.gd")
 const PauseMenuScript := preload("res://pause_menu.gd")
+const CombatStats := preload("res://combat_stats.gd")
 const MAP_SIZE := Vector2(1280, 720)
 const LOCAL_PLAYER := 0       # 이 컴퓨터의 플레이어 번호 (지금은 혼자 + AI)
 
@@ -25,6 +26,7 @@ var _next_uid := 1
 
 func _ready() -> void:
 	randomize()
+	CombatStats.reset()
 	ai_timer = float(rules["ai_think_interval"]) - float(rules["ai_start_delay"])   # 시작 후 ai_start_delay초 뒤 AI가 진격
 	terrain = TerrainScript.new()
 	add_child(terrain)
@@ -78,6 +80,8 @@ func _spawn_team(team: int, center: Vector2) -> void:
 
 
 func _process(delta: float) -> void:
+	if not game_over:
+		CombatStats.clock += delta
 	_run_ai(delta)
 	_update_hud()
 	queue_redraw()
@@ -210,7 +214,10 @@ func _update_hud() -> void:
 	if not game_over and (a == 0 or b == 0):
 		game_over = true
 		result_label.text = ("승리!" if b == 0 else "패배...") + "\n[Esc] 재시작"
-	elif not game_over and mine == 0:
+		print("[전투 기록]\n" + CombatStats.summary())
+	if game_over:
+		hud.text += "\n" + CombatStats.summary()
+	elif mine == 0:
 		hud.text += "\n내 부대가 전멸했습니다. 아군 AI가 계속 싸웁니다. [Esc] 일시정지·재시작"
 
 

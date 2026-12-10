@@ -1,8 +1,9 @@
 {
-	"_설명": "역할별 밸런스 수치. 밸런스 시트와 같은 값으로 맞춘다. range = 몸 가장자리 사이 거리 기준 사거리, 힐러의 damage = 1회 회복량",
+	"_설명": "역할별 밸런스 수치. 밸런스 시트와 같은 값으로 맞춘다. range = 몸 가장자리 사이 거리 기준 사거리, 힐러의 damage = 1회 회복량. projectile_* 가 있는 역할만 날아가는 화살을 쏜다 (speed = 초당 이동 거리, radius = 판정 반지름, range_mult = 최대 비행 거리 ÷ 사거리). 없는 역할은 즉시 명중",
 	"kinds": {
 		"tank":     {"hp": 320, "speed": 65, "range": 4,   "aggro": 150, "damage": 18, "cooldown": 1.0, "radius": 13},
-		"attacker": {"hp": 120, "speed": 75, "range": 170, "aggro": 230, "damage": 16, "cooldown": 0.8, "radius": 9},
+		"attacker": {"hp": 120, "speed": 75, "range": 170, "aggro": 230, "damage": 16, "cooldown": 0.8, "radius": 9,
+		             "projectile_speed": 400, "projectile_radius": 3, "projectile_range_mult": 1.2},
 		"healer":   {"hp": 100, "speed": 72, "range": 150, "aggro": 260, "damage": 24, "cooldown": 1.0, "radius": 9}
 	},
 	"terrain": {
