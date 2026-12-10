@@ -4,6 +4,15 @@
 1. Godot 4.3 이상 실행 → **Import** → 이 폴더의 `project.godot` 선택
 2. **F5**로 실행
 
+## 브라우저에서 플레이
+저장소가 비공개라 GitHub Pages 대신 로컬에서 엽니다. (웹 빌드는 `file://`로는 안 열리고 로컬 서버가 필요합니다)
+- **빌드 받기:** `.github/workflows/web.yml`이 PR과 main마다 Godot 4.7.2로 웹 빌드를 만들어 Actions 실행의 **Artifacts → frontline16-web**에 올립니다(14일 보관).
+- **실행(맥):** 압축을 푼 폴더에서 터미널로 `sh play.command` → 브라우저가 `http://localhost:8060`으로 열립니다. 터미널 창을 닫으면 서버가 꺼집니다.
+- **직접 빌드:** Godot 에디터에서 웹 내보내기 템플릿을 설치한 뒤 `ci/export_presets.web.cfg`를 `export_presets.cfg`로 복사해 Web으로 내보내거나, 에디터 오른쪽 위 "원격 디버그 → 브라우저에서 실행"을 씁니다.
+- 웹 내보내기 설정은 `ci/export_presets.web.cfg`(서명 정보 없음)에 있고, 로컬 `export_presets.cfg`는 계속 커밋하지 않습니다.
+- 스레드를 끈 빌드라 COOP/COEP 헤더 없이 어떤 정적 서버에서도 돌아갑니다.
+- 웹에는 시스템 글꼴이 없어서 한글 표시용으로 나눔고딕(`fonts/`, SIL OFL 1.1, 상업적 사용 가능)을 프로젝트 기본 글꼴로 넣었습니다.
+
 ## 조작
 플레이어는 **자기 부대(파랑 1번 부대 4명, 발밑에 금색 점)**만 조작합니다. 다른 파랑 부대 3개와 빨강 16명은 AI가 움직입니다.
 

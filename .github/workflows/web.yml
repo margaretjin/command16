@@ -1,0 +1,69 @@
+# Godot 프로젝트를 웹(브라우저)용으로 내보내는지 확인하고, 빌드 결과를 Actions 아티팩트로 남긴다.
+# 저장소가 비공개라 GitHub Pages 배포는 하지 않는다.
+# 받는 법: Actions → 해당 실행 → Artifacts의 frontline16-web 다운로드 → 압축 풀고 play.command 더블클릭(맥).
+name: 웹 빌드
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Godot 캐시
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-web-nothreads
+
+      - name: Godot 받기 (캐시가 없을 때만)
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          V="$GODOT_VERSION"
+          BASE="https://github.com/godotengine/godot-builds/releases/download/${V}-stable"
+          mkdir -p ~/godot/templates
+          cd ~/godot
+          curl -fsSL -o editor.zip "$BASE/Godot_v${V}-stable_linux.x86_64.zip"
+          unzip -q editor.zip && rm editor.zip
+          mv "Godot_v${V}-stable_linux.x86_64" godot
+          # 내보내기 템플릿 묶음(약 1.3GB)에서 웹용(스레드 없음)만 꺼낸다
+          curl -fsSL -o templates.tpz "$BASE/Godot_v${V}-stable_export_templates.tpz"
+          unzip -q -j templates.tpz templates/web_nothreads_release.zip templates/web_nothreads_debug.zip templates/version.txt -d templates
+          rm templates.tpz
+
+      - name: 웹으로 내보내기
+        run: |
+          set -euo pipefail
+          T=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$T" && cp ~/godot/templates/* "$T"/
+          cp ci/export_presets.web.cfg export_presets.cfg
+          mkdir -p build/web
+          ~/godot/godot --headless --import --path .
+          ~/godot/godot --headless --path . --export-release Web build/web/index.html
+          test -s build/web/index.wasm && test -s build/web/index.pck
+          cp ci/play.command build/web/ && chmod +x build/web/play.command
+          ls -la build/web
+
+      - name: 빌드 결과 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontline16-web
+          path: build/web
+          retention-days: 14
